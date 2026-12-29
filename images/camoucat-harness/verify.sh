@@ -26,6 +26,10 @@ assert version("camoucat") == os.environ["EXPECTED"]
 cache = Path(os.environ.get("XDG_CACHE_HOME", ""))
 assert cache == Path("/opt/camoucat"), cache
 
+# Vendor telemetry must be off at the image level, not just per-launch kwargs:
+# a stray Camoucat() must not phone home from this fleet (self-host-only).
+assert os.environ.get("CAMOUCAT_TELEMETRY") == "0", os.environ.get("CAMOUCAT_TELEMETRY")
+
 from camoucore.camoucat.pkgman import PKGMAN
 from camoucore.camoucat.utils import get_env_vars
 from camoucore.fpgen_model import ensure_fpgen_model, fpgen_data_dir, is_pinned
@@ -62,6 +66,11 @@ model = fpgen_data_dir()
 assert is_pinned(model), model
 ensure_fpgen_model(model)
 
+# Presets must be bundled package data, not a runtime download: the rootfs is
+# read-only and a preset fetched at launch would fail closed here.
+from camoucore.camoucat import fingerprints as _fp
+assert Path(_fp.PRESETS_FILE).is_file(), _fp.PRESETS_FILE
+
 xvfb = shutil.which("Xvfb")
 setpriv = shutil.which("setpriv")
 assert xvfb and os.access(xvfb, os.X_OK), xvfb
@@ -88,7 +97,15 @@ out=$(
 		--entrypoint python "$IMAGE_REF" - <<'PY'
 from camoucat.sync_api import Camoucat
 
-with Camoucat(headless="virtual") as browser:
+# Same tuned kwargs the harness launches with (telemetry off, humanize,
+# real-device preset): fakes cannot prove the real constructor accepts them
+# or that preset data resolves on the read-only rootfs - this launch can.
+with Camoucat(
+    headless="virtual",
+    telemetry=False,
+    humanize=True,
+    fingerprint_preset=True,
+) as browser:
     page = browser.new_page()
     page.set_default_timeout(60000)
     page.goto("about:blank")
