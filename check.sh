@@ -97,16 +97,10 @@ fi
 # --- image directory invariants --------------------------------------------
 # For every images/<name>/ directory (found via find, so hidden dirs are
 # gated locally exactly as CI sees them):
-#  * VERSION and Dockerfile must exist;
+#  * VERSION, Dockerfile and executable verify.sh must exist;
 #  * dir name matches the OCI repository-component rule;
-#  * VERSION must be bare semver (publish tags caddy:${VERSION}-builder);
-#  * every uncommented CADDY_VERSION= assignment on an ARG line must equal
-#    VERSION (any case, any position inside a multi-name ARG); a
-#    line-continued ARG declaration fails: the drift loop cannot read it;
-#  * at least one FROM consumes ${CADDY_VERSION}, and EVERY caddy base
-#    (any case, any registry prefix, any tag form) must ride it — a literal
-#    or floating tag is silent drift the version assert cannot catch, since
-#    the binary comes from the builder stage;
+#  * VERSION must be bare semver (publish tags use VERSION);
+#  * Caddy-family Dockerfiles keep their CADDY_VERSION/base/module pins in sync;
 #  * every xcaddy --with module carries an explicit @v<digit> pin; checks
 #    run on line continuations JOINED, so splitting --with across lines
 #    cannot hide a floating module. An xcaddy build with zero extractable
@@ -169,11 +163,33 @@ if ((${#IMG_DIRS[@]})); then
 			echo "FAIL  images/$name: missing Dockerfile"
 			dir_fail=1
 		fi
+		if [[ ! -x "${d}verify.sh" ]]; then
+			echo "FAIL  images/$name: missing or non-executable verify.sh"
+			dir_fail=1
+		fi
 		if [[ -f "${d}VERSION" && -f "${d}Dockerfile" ]]; then
 			v="$(tr -d '[:space:]' <"${d}VERSION")"
 			if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 				echo "FAIL  images/$name/VERSION: '$v' is not bare semver (digits.digits.digits, no leading v)"
 				dir_fail=1
+			fi
+			if [[ "$name" == "camoucat-harness" ]]; then
+				if [[ ! -f "${d}requirements.txt" ]] || ! grep -qxF "camoucat[geoip]==$v" "${d}requirements.txt"; then
+					echo "FAIL  images/$name: requirements.txt must pin camoucat[geoip]==VERSION"
+					dir_fail=1
+				elif sed -e 's/\\$//' -e 's/^[[:space:]]*//' "${d}requirements.txt" |
+					grep -vE '^(#|$)' |
+					grep -vE -- '^[A-Za-z0-9_.-]+(\[[A-Za-z0-9_,.-]+\])?==[0-9A-Za-z.+!-]+$' |
+					grep -vE '^--hash=[A-Za-z0-9:+.-]+$' >/dev/null; then
+					echo "FAIL  images/$name: every entry in requirements.txt must be exact ==-pinned (no prefix-match *)"
+					dir_fail=1
+				fi
+				if [[ ! -f "${d}HARNESS_REF" ]] ||
+					[[ "$(wc -l <"${d}HARNESS_REF")" -ne 1 ]] ||
+					! grep -qxE '[0-9a-f]{40}' "${d}HARNESS_REF"; then
+					echo "FAIL  images/$name: HARNESS_REF must be exactly one 40-hex commit SHA — branch names rot when the branch is deleted, and floating refs ship unreviewed code under unchanged tags"
+					dir_fail=1
+				fi
 			fi
 			# comments and blank lines carry no structure; dropping them
 			# before joining also defeats blank-line-in-continuation tricks
@@ -181,54 +197,68 @@ if ((${#IMG_DIRS[@]})); then
 			nocomment=$(grep -vE '^[[:space:]]*(#|$)' "${d}Dockerfile")
 			# join line continuations so structural checks see logical lines
 			joined=$(sed -e ':a' -e '/\\$/N' -e 's/\\\n[[:space:]]*/ /' -e 'ta' <<<"$nocomment")
-			if ! grep -qiE '^[[:space:]]*FROM.*[$][{]CADDY_VERSION[}]' <<<"$joined"; then
-				echo "FAIL  images/$name: CADDY_VERSION not consumed by a FROM line — the pin is decoration"
-				dir_fail=1
-			fi
-			# EVERY caddy base must ride the pin: any case, any registry
-			# prefix, no literal or floating tag
+			# caddy-family detection must not be evadable by layout: content
+			# sniffing alone misses `FROM caddy@sha256:...`, so parse FROM refs
+			# from the joined logical lines as well
+			is_caddy=0
+			[[ "$name" == "caddy-cloudflare" ]] && is_caddy=1
+			grep -qiE 'CADDY_VERSION|xcaddy' "${d}Dockerfile" && is_caddy=1
 			while IFS= read -r ref; do
 				[[ -n "$ref" ]] || continue
-				# shellcheck disable=SC2016  # literal ${CADDY_VERSION}, must not expand
-				if [[ "$ref" == '${'* || "$ref" == '$('* ]]; then
-					echo "FAIL  images/$name: FROM ref '$ref' is a bare variable — the base is unresolvable to the gate"
-					dir_fail=1
-				elif [[ "${ref,,}" =~ (^|/)caddy([:@]|$) ]] && [[ "$ref" != *'${CADDY_VERSION}'* ]]; then
-					echo "FAIL  images/$name: FROM base '$ref' is not riding \${CADDY_VERSION} — literal or floating caddy tags are silent drift"
+				[[ "${ref,,}" =~ (^|/)caddy([:@]|$) ]] && is_caddy=1
+			done < <(awk 'tolower($1) == "from" {
+				for (i = 2; i <= NF; i++) { if ($i !~ /^--/) { print $i; break } }
+			}' <<<"$joined")
+			if ((is_caddy)); then
+				if ! grep -qiE '^[[:space:]]*FROM.*[$][{]CADDY_VERSION[}]' <<<"$joined"; then
+					echo "FAIL  images/$name: CADDY_VERSION not consumed by a FROM line — the pin is decoration"
 					dir_fail=1
 				fi
-			done < <(awk 'tolower($1) == "from" {
+				# EVERY caddy base must ride the pin: any case, any registry
+				# prefix, no literal or floating tag
+				while IFS= read -r ref; do
+					[[ -n "$ref" ]] || continue
+					# shellcheck disable=SC2016  # literal ${CADDY_VERSION}, must not expand
+					if [[ "$ref" == '${'* || "$ref" == '$('* ]]; then
+						echo "FAIL  images/$name: FROM ref '$ref' is a bare variable — the base is unresolvable to the gate"
+						dir_fail=1
+					elif [[ "${ref,,}" =~ (^|/)caddy([:@]|$) ]] && [[ "$ref" != *'${CADDY_VERSION}'* ]]; then
+						echo "FAIL  images/$name: FROM base '$ref' is not riding \${CADDY_VERSION} — literal or floating caddy tags are silent drift"
+						dir_fail=1
+					fi
+				done < <(awk 'tolower($1) == "from" {
 					for (i = 2; i <= NF; i++) { if ($i !~ /^--/) { print $i; break } }
 				}' <<<"$joined")
-			if grep -qiE '^[[:space:]]*arg[[:space:]].*\\[[:space:]]*$' <<<"$nocomment"; then
-				echo "FAIL  images/$name: line-continued ARG declaration — the drift check cannot read it"
-				dir_fail=1
-			fi
-			# every CADDY_VERSION= assignment must equal VERSION, including
-			# positions after the first in a multi-name ARG
-			while IFS= read -r assign; do
-				av="${assign#*=}"
-				av=$(sed -E "s/[\"']//g; s/[[:space:]]*(#.*)?$//" <<<"$av")
-				if [[ "$av" != "$v" ]]; then
-					echo "FAIL  images/$name: Dockerfile ARG default '$av' != VERSION '$v'"
+				if grep -qiE '^[[:space:]]*arg[[:space:]].*\\[[:space:]]*$' <<<"$nocomment"; then
+					echo "FAIL  images/$name: line-continued ARG declaration — the drift check cannot read it"
 					dir_fail=1
 				fi
-			done < <(grep -iE '^[[:space:]]*arg[[:space:]]' <<<"$nocomment" |
-				grep -oiE 'CADDY_VERSION=[^[:space:]]+' || true)
-			# every xcaddy --with module (on joined lines) must be @v-pinned
-			mod_count=0
-			while IFS= read -r mod; do
-				[[ -n "$mod" ]] || continue
-				mod_count=$((mod_count + 1))
-				if ! [[ "$mod" =~ ^[^@=[:space:]]+@v[0-9][^@=[:space:]]*$ ]]; then
-					echo "FAIL  images/$name: xcaddy module '$mod' is unpinned or replaced — rebuilds can change bytes"
+				# every CADDY_VERSION= assignment must equal VERSION, including
+				# positions after the first in a multi-name ARG
+				while IFS= read -r assign; do
+					av="${assign#*=}"
+					av=$(sed -E "s/[\"']//g; s/[[:space:]]*(#.*)?$//" <<<"$av")
+					if [[ "$av" != "$v" ]]; then
+						echo "FAIL  images/$name: Dockerfile ARG default '$av' != VERSION '$v'"
+						dir_fail=1
+					fi
+				done < <(grep -iE '^[[:space:]]*arg[[:space:]]' <<<"$nocomment" |
+					grep -oiE 'CADDY_VERSION=[^[:space:]]+' || true)
+				# every xcaddy --with module (on joined lines) must be @v-pinned
+				mod_count=0
+				while IFS= read -r mod; do
+					[[ -n "$mod" ]] || continue
+					mod_count=$((mod_count + 1))
+					if ! [[ "$mod" =~ ^[^@=[:space:]]+@v[0-9][^@=[:space:]]*$ ]]; then
+						echo "FAIL  images/$name: xcaddy module '$mod' is unpinned or replaced — rebuilds can change bytes"
+						dir_fail=1
+					fi
+				done < <(grep -oE -- '--with[[:space:]]+[^[:space:]]+' <<<"$joined" |
+					sed -E 's/^--with[[:space:]]+//' || true)
+				if grep -qi xcaddy <<<"$joined" && ((mod_count == 0)); then
+					echo "FAIL  images/$name: xcaddy build with zero extractable --with modules (plugin-less or hidden by layout)"
 					dir_fail=1
 				fi
-			done < <(grep -oE -- '--with[[:space:]]+[^[:space:]]+' <<<"$joined" |
-				sed -E 's/^--with[[:space:]]+//' || true)
-			if grep -qi xcaddy <<<"$joined" && ((mod_count == 0)); then
-				echo "FAIL  images/$name: xcaddy build with zero extractable --with modules (plugin-less or hidden by layout)"
-				dir_fail=1
 			fi
 		fi
 		if ((matrix_ok)) && ! grep -qxF -- "$name" <<<"$matrix_members"; then

@@ -45,8 +45,22 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
-        image_name: [caddy-cloudflare]
+        image_name: [caddy-cloudflare, camoucat-harness]
+        include:
+          - image_name: caddy-cloudflare
+            version_arg: CADDY_VERSION
+            harness_repository: ""
+            harness_ref_file: ""
+            harness_path: ""
+            verify_script: images/caddy-cloudflare/verify.sh
+          - image_name: camoucat-harness
+            version_arg: ""
+            harness_repository: fuzzyupdates/hermes-tooling
+            harness_ref_file: images/camoucat-harness/HARNESS_REF
+            harness_path: images/camoucat-harness/harness-src
+            verify_script: images/camoucat-harness/verify.sh
 
     steps:
       - name: Checkout
@@ -54,39 +68,55 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read harness source ref
+        if: matrix.harness_repository != ''
+        id: harness_ref
+        run: echo "ref=$(tr -d '[:space:]' < "${{ matrix.harness_ref_file }}")" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout harness source
+        if: matrix.harness_repository != ''
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ matrix.harness_repository }}
+          ref: ${{ steps.harness_ref.outputs.ref }}
+          path: ${{ matrix.harness_path }}
+          token: ${{ secrets.HERMES_TOOLING_READ }}
+          persist-credentials: false
+
       - name: Read version and prep metadata
         id: prep
         env:
           IMAGE_NAME: ${{ matrix.image_name }}
+          VERSION_ARG: ${{ matrix.version_arg }}
         run: |
-          echo "VERSION=$(tr -d '[:space:]' <"images/$IMAGE_NAME/VERSION")" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          version=$(tr -d '[:space:]' <"images/$IMAGE_NAME/VERSION")
+          echo "VERSION=$version" >> "$GITHUB_OUTPUT"
           echo "REPO_LC=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          if [[ -n "$VERSION_ARG" ]]; then
+            echo "BUILD_ARGS=$VERSION_ARG=$version" >> "$GITHUB_OUTPUT"
+          else
+            echo "BUILD_ARGS=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build and load (no push — verify the exact artifact before it lands in the registry)
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ./images/${{ matrix.image_name }}
-          build-args: |
-            CADDY_VERSION=${{ steps.prep.outputs.VERSION }}
+          build-args: ${{ steps.prep.outputs.BUILD_ARGS }}
           push: false
           load: true
           tags: forge-publish-verify:${{ matrix.image_name }}
 
       - name: Verify the loaded artifact
         env:
-          IMAGE_NAME: ${{ matrix.image_name }}
+          IMAGE_REF: forge-publish-verify:${{ matrix.image_name }}
           EXPECTED: ${{ steps.prep.outputs.VERSION }}
+          VERIFY_SCRIPT: ${{ matrix.verify_script }}
         run: |
           set -euo pipefail
-          out=$(docker run --rm --entrypoint caddy "forge-publish-verify:$IMAGE_NAME" version)
-          printf '%s\n' "$out"
-          first=$(head -n1 <<<"$out" | awk '{print $1}')
-          if [[ "$first" != "v$EXPECTED" ]]; then
-            echo "built binary reports '$first', want 'v$EXPECTED'" >&2
-            exit 1
-          fi
-          mods=$(docker run --rm --entrypoint caddy "forge-publish-verify:$IMAGE_NAME" list-modules)
-          grep -qxF 'dns.providers.cloudflare' <<<"$mods"
+          test -n "$VERIFY_SCRIPT"
+          "./$VERIFY_SCRIPT"
 
       # login LAST: the token is on disk only for the push window — build and
       # verification (which runs untrusted-ish Dockerfile content) happen
