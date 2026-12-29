@@ -26,6 +26,10 @@ assert version("camoucat") == os.environ["EXPECTED"]
 cache = Path(os.environ.get("XDG_CACHE_HOME", ""))
 assert cache == Path("/opt/camoucat"), cache
 
+# Vendor telemetry must be off at the image level, not just per-launch kwargs:
+# a stray Camoucat() must not phone home from this fleet (self-host-only).
+assert os.environ.get("CAMOUCAT_TELEMETRY") == "0", os.environ.get("CAMOUCAT_TELEMETRY")
+
 from camoucore.camoucat.pkgman import PKGMAN
 from camoucore.camoucat.utils import get_env_vars
 from camoucore.fpgen_model import ensure_fpgen_model, fpgen_data_dir, is_pinned

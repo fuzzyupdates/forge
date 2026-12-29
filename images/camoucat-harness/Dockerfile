@@ -9,7 +9,8 @@ LABEL org.opencontainers.image.licenses="MIT"
 # runtime tmpfs mounted on /home/harness. fpgen lives in site-packages.
 ENV XDG_CACHE_HOME=/opt/camoucat \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    CAMOUCAT_TELEMETRY=0
 
 COPY requirements.txt /tmp/requirements.txt
 
