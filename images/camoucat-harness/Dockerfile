@@ -38,10 +38,14 @@ RUN groupadd --gid 1000 harness \
 # the launcher's runtime call (same path= argument) so the runtime finds the
 # baked files instead of trying to regenerate onto a read-only path; fc-cache
 # pre-populates each generated config's cache dir for the same reason.
-# word splitting is the contract here: one FONTCONFIG_FILE path per word
+# word splitting is the contract here: one FONTCONFIG_FILE path per word.
+# fc-cache takes DIRECTORIES: passing the conf files as arguments is a no-op
+# ("not a directory, skipping"), so each generated config is fed via its
+# documented FONTCONFIG_FILE env var and fc-cache fills that config's
+# cachedir at build time.
 # hadolint ignore=SC2046
 RUN python -m camoucat fetch \
-    && fc-cache -f $(python -c "from pathlib import Path; from camoucore.camoucat.pkgman import PKGMAN; from camoucore.camoucat.utils import get_env_vars; exe = Path(PKGMAN.launch_path(PKGMAN.browser_path(download_if_missing=False))); print(*[get_env_vars({}, k, path=exe)['FONTCONFIG_FILE'] for k in ('lin', 'mac', 'win')])") \
+    && for f in $(python -c "from pathlib import Path; from camoucore.camoucat.pkgman import PKGMAN; from camoucore.camoucat.utils import get_env_vars; exe = Path(PKGMAN.launch_path(PKGMAN.browser_path(download_if_missing=False))); print(*[get_env_vars({}, k, path=exe)['FONTCONFIG_FILE'] for k in ('lin', 'mac', 'win')])"); do FONTCONFIG_FILE="$f" fc-cache -f; done \
     && chown -R harness:harness /opt/camoucat
 
 WORKDIR /srv/harness

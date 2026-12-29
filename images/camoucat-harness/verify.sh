@@ -77,11 +77,15 @@ PY
 # Live launch smoke: the entire read-only hardening of this image exists for
 # this moment; asserting it without launching proves nothing. about:blank
 # needs no network; timeout bounds CI. One browser, deploy posture.
-timeout 180 docker run --rm --read-only --cap-drop ALL --network=none \
-	--shm-size=1g \
-	--tmpfs /home/harness:uid=1000,gid=1000 \
-	--tmpfs /tmp \
-	--entrypoint python "$IMAGE_REF" - <<'PY'
+# -i is load-bearing: python reads the program from stdin; without it the
+# container gets an empty program and "passes" in half a second. The outer
+# grep fails closed on that exact empty-run shape.
+out=$(
+	timeout 180 docker run --rm -i --read-only --cap-drop ALL --network=none \
+		--shm-size=1g \
+		--tmpfs /home/harness:uid=1000,gid=1000 \
+		--tmpfs /tmp \
+		--entrypoint python "$IMAGE_REF" - <<'PY'
 from camoucat.sync_api import Camoucat
 
 with Camoucat(headless="virtual") as browser:
@@ -91,3 +95,12 @@ with Camoucat(headless="virtual") as browser:
     assert page.url == "about:blank", page.url
 print("smoke=launched")
 PY
+)
+printf '%s\n' "$out"
+case $out in
+*smoke=launched*) ;;
+*)
+	echo "FAIL  smoke run produced no marker (empty stdin?)"
+	exit 1
+	;;
+esac
