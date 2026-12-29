@@ -7,7 +7,9 @@ LABEL org.opencontainers.image.licenses="MIT"
 
 # platformdirs resolves browser and GeoIP caches below this path, outside the
 # runtime tmpfs mounted on /home/harness. fpgen lives in site-packages.
-ENV XDG_CACHE_HOME=/opt/camoucat
+ENV XDG_CACHE_HOME=/opt/camoucat \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 COPY requirements.txt /tmp/requirements.txt
 
@@ -27,10 +29,14 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
 
 RUN groupadd --gid 1000 harness \
     && useradd --uid 1000 --gid 1000 --create-home harness \
-    && mkdir -p /opt/camoucat
+    && mkdir -p /opt/camoucat /home/harness/.camoucat \
+    && chown harness:harness /home/harness/.camoucat
 
-# Bake the paired browser, GeoIP database and pinned fpgen model into the image.
+# Bake the paired browser, GeoIP database, pinned fpgen model and per-OS
+# fontconfig files into the image so read-only rootfs launches need no writes
+# under XDG_CACHE_HOME.
 RUN python -m camoucat fetch \
+    && python -c "from camoucore.camoucat.utils import get_env_vars; [get_env_vars({}, o) for o in ('lin', 'mac', 'win')]" \
     && chown -R harness:harness /opt/camoucat
 
 WORKDIR /srv/harness

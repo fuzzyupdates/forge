@@ -5,22 +5,32 @@ set -euo pipefail
 : "${IMAGE_REF:?IMAGE_REF is required}"
 : "${EXPECTED:?EXPECTED is required}"
 
-docker run --rm -i -e EXPECTED --entrypoint python "$IMAGE_REF" - <<'PY'
+docker run --rm --read-only --cap-drop ALL \
+	--tmpfs /home/harness:uid=1000,gid=1000 \
+	--tmpfs /tmp \
+	-i -e EXPECTED --entrypoint python "$IMAGE_REF" - <<'PY'
 import os
+import shutil
 from importlib.metadata import version
 from pathlib import Path
 
 from harness.main import app
 
 assert app is not None
+assert os.getuid() == 1000, os.getuid()
+assert os.getgid() == 1000, os.getgid()
 assert version("camoucat") == os.environ["EXPECTED"]
 
 cache = Path(os.environ.get("XDG_CACHE_HOME", ""))
 assert cache == Path("/opt/camoucat"), cache
 
 from camoucore.camoucat.pkgman import PKGMAN
-from camoucore.fpgen_model import fpgen_data_dir, is_pinned
+from camoucore.camoucat.utils import get_env_vars
+from camoucore.fpgen_model import ensure_fpgen_model, fpgen_data_dir, is_pinned
 from camoucore.geolocation import GEOIP_DIR, get_mmdb_path
+
+pw_version = PKGMAN.resolved_playwright_version()
+assert pw_version is not None and pw_version < (1, 63), pw_version
 
 assert PKGMAN.install_dir == cache / "camoucat"
 browser = PKGMAN.browser_path(download_if_missing=False)
@@ -28,15 +38,26 @@ executable = Path(PKGMAN.launch_path(browser))
 assert executable.is_file(), executable
 assert os.access(executable, os.X_OK), executable
 
+for target_os in ("lin", "mac", "win"):
+    fontconfig = Path(get_env_vars({}, target_os, path=executable)["FONTCONFIG_FILE"])
+    assert fontconfig.is_file(), (target_os, fontconfig)
+
 assert GEOIP_DIR == cache / "camoucore" / "geoip"
 mmdb = get_mmdb_path()
 assert mmdb.is_file(), mmdb
 
 model = fpgen_data_dir()
 assert is_pinned(model), model
+ensure_fpgen_model(model)
+
+xvfb = shutil.which("Xvfb")
+setpriv = shutil.which("setpriv")
+assert xvfb and os.access(xvfb, os.X_OK), xvfb
+assert setpriv and os.access(setpriv, os.X_OK), setpriv
 
 print(f"app={app.__class__.__name__}")
 print(f"browser={executable}")
 print(f"geoip={mmdb}")
 print(f"fpgen={model}")
+print(f"xvfb={xvfb}")
 PY

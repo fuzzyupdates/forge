@@ -177,6 +177,10 @@ if ((${#IMG_DIRS[@]})); then
 				if [[ ! -f "${d}requirements.txt" ]] || ! grep -qxF "camoucat[geoip]==$v" "${d}requirements.txt"; then
 					echo "FAIL  images/$name: requirements.txt must pin camoucat[geoip]==VERSION"
 					dir_fail=1
+				elif grep -vE '^[[:space:]]*(#|$)' "${d}requirements.txt" |
+					grep -vE '^[A-Za-z0-9_.-]+(\[[A-Za-z0-9_,.-]+\])?==[^[:space:]]+$' >/dev/null; then
+					echo "FAIL  images/$name: every entry in requirements.txt must be ==-pinned"
+					dir_fail=1
 				fi
 			fi
 			if [[ "$name" == "caddy-cloudflare" ]] || grep -qiE 'CADDY_VERSION|xcaddy|caddy:' "${d}Dockerfile"; then

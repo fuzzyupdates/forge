@@ -47,7 +47,8 @@ violation.
     build with zero extractable `--with` modules fails: extraction evasion is
     indistinguishable from an intended plugin-less build, and this repo ships
     plugin builds.
-- `camoucat-harness/requirements.txt` pins `camoucat[geoip]==VERSION`.
+- `camoucat-harness/requirements.txt` pins `camoucat[geoip]==VERSION`, and
+  every non-comment entry is exact-pinned with `==`.
 - Matrix membership both ways: every dir is an exact element of the publish
   `image_name` matrix (substring matches don't ride), every matrix entry is
   name-valid and has a directory, and an empty matrix fails outright.
@@ -118,6 +119,9 @@ must_fail 'ARG default'; restore
 
 sed -i 's/camoucat\[geoip\]==0.5.12/camoucat[geoip]==0.5.11/' "$REQ"
 must_fail 'requirements.txt must pin'; restore
+
+printf 'playwright<1.63\n' >>"$REQ"
+must_fail 'must be ==-pinned'; restore
 
 sed -i 's|cloudflare@v0.2.4|cloudflare|' "$DF"
 must_fail 'unpinned or replaced'; restore
