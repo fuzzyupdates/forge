@@ -32,18 +32,18 @@ violation.
 - Dir name matches the OCI repository-component rule
   `^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$` (hidden dirs are found too — local
   and CI enumerate identically).
-- `VERSION` is bare semver (publish tags `caddy:${VERSION}-builder`).
-- Every uncommented `CADDY_VERSION=` assignment on an `ARG` line equals
-  `VERSION`, at any position in a multi-name `ARG`; a line-continued `ARG`
-  declaration fails outright (the drift loop cannot read it).
-- At least one `FROM` consumes `${CADDY_VERSION}`, and **every** `caddy:`
-  base — any case, any registry prefix — rides it. A literal or floating tag
-  is silent drift the built-binary version assert cannot catch, because the
-  binary comes from the builder stage.
-- Every xcaddy `--with` module carries an explicit `@v<digit>` pin. An xcaddy
-  build with zero extractable `--with` modules fails: extraction evasion is
-  indistinguishable from an intended plugin-less build, and this repo ships
-  plugin builds.
+- `VERSION` is bare semver (publish tags use `VERSION`).
+- For `caddy-cloudflare`, every uncommented `CADDY_VERSION=` assignment on an
+  `ARG` line equals `VERSION`, at any position in a multi-name `ARG`; a
+  line-continued `ARG` declaration fails outright (the drift loop cannot read it).
+  - At least one `FROM` consumes `${CADDY_VERSION}`, and **every** `caddy:`
+    base — any case, any registry prefix — rides it. A literal or floating tag
+    is silent drift the built-binary version assert cannot catch, because the
+    binary comes from the builder stage.
+  - Every xcaddy `--with` module carries an explicit `@v<digit>` pin. An xcaddy
+    build with zero extractable `--with` modules fails: extraction evasion is
+    indistinguishable from an intended plugin-less build, and this repo ships
+    plugin builds.
 - Matrix membership both ways: every dir is an exact element of the publish
   `image_name` matrix (substring matches don't ride), every matrix entry is
   name-valid and has a directory, and an empty matrix fails outright.
@@ -81,7 +81,7 @@ must_pass   # clean tree
 mkdir -p images/_gate_canary
 printf 'v9.9.9\n' >images/_gate_canary/VERSION
 printf 'FROM scratch\nADD . /\n' >images/_gate_canary/Dockerfile
-must_fail 'not bare semver'; must_fail 'not consumed by a FROM'
+must_fail 'not bare semver'
 rm -rf images/_gate_canary
 
 printf '#!/usr/bin/env bash\nread foo\n' >_canary.sh
@@ -136,13 +136,13 @@ must_fail 'not riding'; restore
 sed -i 's|FROM caddy:${CADDY_VERSION}-alpine|ARG BASE=whatever\nFROM ${BASE}|' "$DF"
 must_fail 'bare variable'; restore
 
-sed -i 's/image_name: \[caddy-cloudflare\]/image_name: []/' "$PUB"
+sed -i 's/image_name: \[caddy-cloudflare, camoucat-harness\]/image_name: []/' "$PUB"
 must_fail 'matrix is empty'; restore
 
-sed -i 's/image_name: \[caddy-cloudflare\]/image_name: [caddy-cloudflare, phantom]/' "$PUB"
+sed -i 's/image_name: \[caddy-cloudflare, camoucat-harness\]/image_name: [caddy-cloudflare, camoucat-harness, phantom]/' "$PUB"
 must_fail "matrix entry 'phantom'"; restore
 
-sed -i 's/image_name: \[caddy-cloudflare\]/image_name: [caddy-cloudflare, .]/' "$PUB"
+sed -i 's/image_name: \[caddy-cloudflare, camoucat-harness\]/image_name: [caddy-cloudflare, camoucat-harness, .]/' "$PUB"
 must_fail 'not a valid OCI image name'; restore
 
 mkdir -p images/.hidden   # local enumeration must match CI's find
@@ -171,11 +171,15 @@ must_pass   # green again
 
 ## Adding an image
 
-1. `mkdir images/<name>` with a `VERSION` and a `Dockerfile`.
-2. Add `<name>` to the `image_name` matrix in
+1. `mkdir images/<name>` with a `VERSION`, a `Dockerfile` and an executable
+   `verify.sh` that checks the loaded artifact without pushing it.
+2. Add `<name>` to the `image_name` matrix and its metadata to `include` in
    `.github/workflows/publish-images.yaml` — `check.sh` fails if you forget,
-   because the image would then build in PR CI but never publish.
-3. Open a PR.
+   because the image would then build in PR CI but never publish. Mirror the
+   metadata in `check.yml`; use empty `version_arg`/harness fields when unused.
+3. For a private cross-repo source, configure its read-only Actions secret
+   before merging; the camoucat image uses `HERMES_TOOLING_READ`.
+4. Open a PR.
 
 ## Trust model (what the guards do NOT claim)
 
