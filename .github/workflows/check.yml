@@ -74,6 +74,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         image_name: ${{ fromJSON(needs.detect-images.outputs.images) }}
         include:
@@ -132,4 +133,8 @@ jobs:
         env:
           IMAGE_REF: forge-pr-check:${{ matrix.image_name }}
           EXPECTED: ${{ steps.prep.outputs.VERSION }}
-        run: ${{ matrix.verify_script }}
+          VERIFY_SCRIPT: ${{ matrix.verify_script }}
+        run: |
+          set -euo pipefail
+          test -n "$VERIFY_SCRIPT"
+          "./$VERIFY_SCRIPT"

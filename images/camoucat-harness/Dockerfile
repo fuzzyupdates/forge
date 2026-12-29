@@ -14,6 +14,7 @@ COPY requirements.txt /tmp/requirements.txt
 # Playwright supplies Firefox's runtime libraries; fonts affect rendering too.
 # hadolint ignore=DL3008
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         fonts-freefont-ttf \
@@ -21,7 +22,8 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
         fonts-noto-color-emoji \
         xvfb \
     && playwright install-deps firefox \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /tmp/requirements.txt
 
 RUN groupadd --gid 1000 harness \
     && useradd --uid 1000 --gid 1000 --create-home harness \

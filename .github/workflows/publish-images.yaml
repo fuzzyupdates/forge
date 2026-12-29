@@ -45,6 +45,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         image_name: [caddy-cloudflare, camoucat-harness]
         include:
@@ -106,7 +107,11 @@ jobs:
         env:
           IMAGE_REF: forge-publish-verify:${{ matrix.image_name }}
           EXPECTED: ${{ steps.prep.outputs.VERSION }}
-        run: ${{ matrix.verify_script }}
+          VERIFY_SCRIPT: ${{ matrix.verify_script }}
+        run: |
+          set -euo pipefail
+          test -n "$VERIFY_SCRIPT"
+          "./$VERIFY_SCRIPT"
 
       # login LAST: the token is on disk only for the push window — build and
       # verification (which runs untrusted-ish Dockerfile content) happen

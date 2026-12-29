@@ -97,10 +97,10 @@ fi
 # --- image directory invariants --------------------------------------------
 # For every images/<name>/ directory (found via find, so hidden dirs are
 # gated locally exactly as CI sees them):
-#  * VERSION and Dockerfile must exist;
+#  * VERSION, Dockerfile and executable verify.sh must exist;
 #  * dir name matches the OCI repository-component rule;
 #  * VERSION must be bare semver (publish tags use VERSION);
-#  * caddy-cloudflare also keeps its CADDY_VERSION/base/module pins in sync;
+#  * Caddy-family Dockerfiles keep their CADDY_VERSION/base/module pins in sync;
 #  * every xcaddy --with module carries an explicit @v<digit> pin; checks
 #    run on line continuations JOINED, so splitting --with across lines
 #    cannot hide a floating module. An xcaddy build with zero extractable
@@ -163,13 +163,23 @@ if ((${#IMG_DIRS[@]})); then
 			echo "FAIL  images/$name: missing Dockerfile"
 			dir_fail=1
 		fi
+		if [[ ! -x "${d}verify.sh" ]]; then
+			echo "FAIL  images/$name: missing or non-executable verify.sh"
+			dir_fail=1
+		fi
 		if [[ -f "${d}VERSION" && -f "${d}Dockerfile" ]]; then
 			v="$(tr -d '[:space:]' <"${d}VERSION")"
 			if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 				echo "FAIL  images/$name/VERSION: '$v' is not bare semver (digits.digits.digits, no leading v)"
 				dir_fail=1
 			fi
-			if [[ "$name" == "caddy-cloudflare" ]]; then
+			if [[ "$name" == "camoucat-harness" ]]; then
+				if [[ ! -f "${d}requirements.txt" ]] || ! grep -qxF "camoucat[geoip]==$v" "${d}requirements.txt"; then
+					echo "FAIL  images/$name: requirements.txt must pin camoucat[geoip]==VERSION"
+					dir_fail=1
+				fi
+			fi
+			if [[ "$name" == "caddy-cloudflare" ]] || grep -qiE 'CADDY_VERSION|xcaddy|caddy:' "${d}Dockerfile"; then
 				# comments and blank lines carry no structure; dropping them
 				# before joining also defeats blank-line-in-continuation tricks
 				# (Docker skips blank lines inside continuations, sed-join does not)

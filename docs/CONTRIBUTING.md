@@ -29,13 +29,16 @@ Install locally with the same script CI runs: `bash scripts/ci-install-tools.sh`
 Checks run on **line continuations joined**, so reformatting cannot hide a
 violation.
 
+- `VERSION`, `Dockerfile` and an executable `verify.sh` exist.
 - Dir name matches the OCI repository-component rule
   `^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$` (hidden dirs are found too — local
   and CI enumerate identically).
 - `VERSION` is bare semver (publish tags use `VERSION`).
-- For `caddy-cloudflare`, every uncommented `CADDY_VERSION=` assignment on an
-  `ARG` line equals `VERSION`, at any position in a multi-name `ARG`; a
-  line-continued `ARG` declaration fails outright (the drift loop cannot read it).
+- For Caddy-family Dockerfiles (`caddy-cloudflare`, or content naming
+  `CADDY_VERSION`, `xcaddy` or a `caddy:` base):
+  - Every uncommented `CADDY_VERSION=` assignment on an `ARG` line equals
+    `VERSION`, at any position in a multi-name `ARG`; a line-continued `ARG`
+    declaration fails outright (the drift loop cannot read it).
   - At least one `FROM` consumes `${CADDY_VERSION}`, and **every** `caddy:`
     base — any case, any registry prefix — rides it. A literal or floating tag
     is silent drift the built-binary version assert cannot catch, because the
@@ -44,6 +47,7 @@ violation.
     build with zero extractable `--with` modules fails: extraction evasion is
     indistinguishable from an intended plugin-less build, and this repo ships
     plugin builds.
+- `camoucat-harness/requirements.txt` pins `camoucat[geoip]==VERSION`.
 - Matrix membership both ways: every dir is an exact element of the publish
   `image_name` matrix (substring matches don't ride), every matrix entry is
   name-valid and has a directory, and an empty matrix fails outright.
@@ -65,7 +69,8 @@ proved every rule green still leaked a continuation-split `--with`.
 set -euo pipefail
 DF=images/caddy-cloudflare/Dockerfile
 PUB=.github/workflows/publish-images.yaml
-cp "$DF" /tmp/df.snap; cp "$PUB" /tmp/pub.snap
+REQ=images/camoucat-harness/requirements.txt
+cp "$DF" /tmp/df.snap; cp "$PUB" /tmp/pub.snap; cp "$REQ" /tmp/req.snap
 
 must_fail() { # $1 = FAIL substring the gate must print
   local out rc=0
@@ -74,14 +79,22 @@ must_fail() { # $1 = FAIL substring the gate must print
   grep -qF -- "$1" /tmp/check.out || { echo "FAIL line missing: '$1'"; cat /tmp/check.out; return 1; }
 }
 must_pass() { ./check.sh; }
-restore() { cp /tmp/df.snap "$DF"; cp /tmp/pub.snap "$PUB"; }
+restore() { cp /tmp/df.snap "$DF"; cp /tmp/pub.snap "$PUB"; cp /tmp/req.snap "$REQ"; }
 
 must_pass   # clean tree
 
 mkdir -p images/_gate_canary
 printf 'v9.9.9\n' >images/_gate_canary/VERSION
 printf 'FROM scratch\nADD . /\n' >images/_gate_canary/Dockerfile
+printf '#!/usr/bin/env bash\nexit 0\n' >images/_gate_canary/verify.sh
+chmod +x images/_gate_canary/verify.sh
 must_fail 'not bare semver'
+rm -rf images/_gate_canary
+
+mkdir -p images/_gate_canary
+printf '9.9.9\n' >images/_gate_canary/VERSION
+printf 'FROM scratch\nADD . /\n' >images/_gate_canary/Dockerfile
+must_fail 'missing or non-executable verify.sh'
 rm -rf images/_gate_canary
 
 printf '#!/usr/bin/env bash\nread foo\n' >_canary.sh
@@ -93,6 +106,8 @@ must_fail 'nope'; rm .github/workflows/_canary.yml
 mkdir -p images/caddy   # 'caddy' is a substring of 'caddy-cloudflare'
 printf '2.11.7\n' >images/caddy/VERSION
 printf 'ARG CADDY_VERSION=2.11.7\nFROM caddy:${CADDY_VERSION}-alpine\nRUN true --with pinned@v1.0.0\n' >images/caddy/Dockerfile
+printf '#!/usr/bin/env bash\nexit 0\n' >images/caddy/verify.sh
+chmod +x images/caddy/verify.sh
 must_fail 'not an exact element'; rm -rf images/caddy
 
 sed -i 's/^ARG CADDY_VERSION=.*/ARG CADDY_VERSION=2.9.9/' "$DF"
@@ -100,6 +115,9 @@ must_fail 'ARG default'; restore
 
 sed -i 's/^ARG CADDY_VERSION=.*/ARG BUILD_DATE=x CADDY_VERSION=2.9.9/' "$DF"
 must_fail 'ARG default'; restore
+
+sed -i 's/camoucat\[geoip\]==0.5.12/camoucat[geoip]==0.5.11/' "$REQ"
+must_fail 'requirements.txt must pin'; restore
 
 sed -i 's|cloudflare@v0.2.4|cloudflare|' "$DF"
 must_fail 'unpinned or replaced'; restore
@@ -148,6 +166,8 @@ must_fail 'not a valid OCI image name'; restore
 mkdir -p images/.hidden   # local enumeration must match CI's find
 printf '2.11.7\n' >images/.hidden/VERSION
 printf 'ARG CADDY_VERSION=2.11.7\nFROM caddy:${CADDY_VERSION}-alpine\nRUN true --with pinned@v1.0.0\n' >images/.hidden/Dockerfile
+printf '#!/usr/bin/env bash\nexit 0\n' >images/.hidden/verify.sh
+chmod +x images/.hidden/verify.sh
 must_fail 'dir name must match'; rm -rf images/.hidden
 
 python3 -c 'import pathlib; p=pathlib.Path("'"$DF"'"); s=p.read_text();
@@ -178,7 +198,10 @@ must_pass   # green again
    because the image would then build in PR CI but never publish. Mirror the
    metadata in `check.yml`; use empty `version_arg`/harness fields when unused.
 3. For a private cross-repo source, configure its read-only Actions secret
-   before merging; the camoucat image uses `HERMES_TOOLING_READ`.
+   before merging; the camoucat image uses `HERMES_TOOLING_READ`. Fork and
+   Dependabot PRs cannot read that secret, so their camoucat job fails visibly
+   rather than skipping source checkout or verification; `fail-fast: false`
+   keeps independent image jobs running.
 4. Open a PR.
 
 ## Trust model (what the guards do NOT claim)

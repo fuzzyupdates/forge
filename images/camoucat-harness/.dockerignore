@@ -1,0 +1,9 @@
+# Keep the private sibling checkout and its metadata out of the daemon context.
+harness-src/*
+!harness-src/services/
+harness-src/services/*
+!harness-src/services/camoucat-harness/
+**/.git
+**/.env*
+**/__pycache__
+**/*.pyc

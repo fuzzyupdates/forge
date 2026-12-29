@@ -5,7 +5,7 @@ set -euo pipefail
 : "${IMAGE_REF:?IMAGE_REF is required}"
 : "${EXPECTED:?EXPECTED is required}"
 
-docker run --rm -e EXPECTED --entrypoint python "$IMAGE_REF" - <<'PY'
+docker run --rm -i -e EXPECTED --entrypoint python "$IMAGE_REF" - <<'PY'
 import os
 from importlib.metadata import version
 from pathlib import Path
@@ -26,6 +26,7 @@ assert PKGMAN.install_dir == cache / "camoucat"
 browser = PKGMAN.browser_path(download_if_missing=False)
 executable = Path(PKGMAN.launch_path(browser))
 assert executable.is_file(), executable
+assert os.access(executable, os.X_OK), executable
 
 assert GEOIP_DIR == cache / "camoucore" / "geoip"
 mmdb = get_mmdb_path()
