@@ -66,6 +66,11 @@ model = fpgen_data_dir()
 assert is_pinned(model), model
 ensure_fpgen_model(model)
 
+# Presets must be bundled package data, not a runtime download: the rootfs is
+# read-only and a preset fetched at launch would fail closed here.
+from camoucore.camoucat import fingerprints as _fp
+assert Path(_fp.PRESETS_FILE).is_file(), _fp.PRESETS_FILE
+
 xvfb = shutil.which("Xvfb")
 setpriv = shutil.which("setpriv")
 assert xvfb and os.access(xvfb, os.X_OK), xvfb
@@ -92,7 +97,15 @@ out=$(
 		--entrypoint python "$IMAGE_REF" - <<'PY'
 from camoucat.sync_api import Camoucat
 
-with Camoucat(headless="virtual") as browser:
+# Same tuned kwargs the harness launches with (telemetry off, humanize,
+# real-device preset): fakes cannot prove the real constructor accepts them
+# or that preset data resolves on the read-only rootfs - this launch can.
+with Camoucat(
+    headless="virtual",
+    telemetry=False,
+    humanize=True,
+    fingerprint_preset=True,
+) as browser:
     page = browser.new_page()
     page.set_default_timeout(60000)
     page.goto("about:blank")
