@@ -48,7 +48,18 @@ violation.
     indistinguishable from an intended plugin-less build, and this repo ships
     plugin builds.
 - `camoucat-harness/requirements.txt` pins `camoucat[geoip]==VERSION`, and
-  every non-comment entry is exact-pinned with `==`.
+  every non-comment entry is exact-pinned with `==` (PEP 440 prefix-match
+  `==1.*` does not count as pinned). Full-transitive hash lock is the
+  follow-up before same-VERSION rebuilds are trusted byte-wise; deploys pin
+  digest meanwhile.
+- `camoucat-harness/HARNESS_REF` is exactly one line: the 40-hex commit SHA
+  of fuzzyupdates/hermes-tooling the image builds against. Both workflows
+  read this file; branch names are banned — a branch ref rots on deletion
+  (every camoucat job goes red) and floats while alive (unreviewed code
+  ships under an unchanged tag). Sequence: merge the hermes-tooling PR, then
+  point HARNESS_REF at the merge commit on its `main` (squash-merge orphans
+  branch-tip SHAs), then merge/republish forge. The file lives under
+  `images/**`, so a bump alone triggers publish.
 - Matrix membership both ways: every dir is an exact element of the publish
   `image_name` matrix (substring matches don't ride), every matrix entry is
   name-valid and has a directory, and an empty matrix fails outright.
@@ -121,7 +132,23 @@ sed -i 's/camoucat\[geoip\]==0.5.12/camoucat[geoip]==0.5.11/' "$REQ"
 must_fail 'requirements.txt must pin'; restore
 
 printf 'playwright<1.63\n' >>"$REQ"
-must_fail 'must be ==-pinned'; restore
+must_fail 'must be exact ==-pinned'; restore
+
+printf 'fpgen==1.*\n' >>"$REQ"
+must_fail 'must be exact ==-pinned'; restore
+
+REF=images/camoucat-harness/HARNESS_REF
+sed -i 's/^/branch-name /' "$REF"
+must_fail 'HARNESS_REF must be exactly'; restore
+
+# FROM-ref detection: a caddy base with no CADDY_VERSION/xcaddy/caddy: text
+# must still be caught via the parsed FROM reference (content sniff alone
+# would skip every caddy invariant)
+mkdir -p images/evade-canary
+printf '9.9.9\n' >images/evade-canary/VERSION
+printf 'FROM caddy@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >images/evade-canary/Dockerfile
+must_fail 'not consumed by a FROM'; restore
+rm -rf images/evade-canary
 
 sed -i 's|cloudflare@v0.2.4|cloudflare|' "$DF"
 must_fail 'unpinned or replaced'; restore

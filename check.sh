@@ -177,19 +177,39 @@ if ((${#IMG_DIRS[@]})); then
 				if [[ ! -f "${d}requirements.txt" ]] || ! grep -qxF "camoucat[geoip]==$v" "${d}requirements.txt"; then
 					echo "FAIL  images/$name: requirements.txt must pin camoucat[geoip]==VERSION"
 					dir_fail=1
-				elif grep -vE '^[[:space:]]*(#|$)' "${d}requirements.txt" |
-					grep -vE '^[A-Za-z0-9_.-]+(\[[A-Za-z0-9_,.-]+\])?==[^[:space:]]+$' >/dev/null; then
-					echo "FAIL  images/$name: every entry in requirements.txt must be ==-pinned"
+				elif sed -e 's/\\$//' -e 's/^[[:space:]]*//' "${d}requirements.txt" |
+					grep -vE '^(#|$)' |
+					grep -vE -- '^[A-Za-z0-9_.-]+(\[[A-Za-z0-9_,.-]+\])?==[0-9A-Za-z.+!-]+$' |
+					grep -vE '^--hash=[A-Za-z0-9:+.-]+$' >/dev/null; then
+					echo "FAIL  images/$name: every entry in requirements.txt must be exact ==-pinned (no prefix-match *)"
+					dir_fail=1
+				fi
+				if [[ ! -f "${d}HARNESS_REF" ]] ||
+					[[ "$(wc -l <"${d}HARNESS_REF")" -ne 1 ]] ||
+					! grep -qxE '[0-9a-f]{40}' "${d}HARNESS_REF"; then
+					echo "FAIL  images/$name: HARNESS_REF must be exactly one 40-hex commit SHA — branch names rot when the branch is deleted, and floating refs ship unreviewed code under unchanged tags"
 					dir_fail=1
 				fi
 			fi
-			if [[ "$name" == "caddy-cloudflare" ]] || grep -qiE 'CADDY_VERSION|xcaddy|caddy:' "${d}Dockerfile"; then
-				# comments and blank lines carry no structure; dropping them
-				# before joining also defeats blank-line-in-continuation tricks
-				# (Docker skips blank lines inside continuations, sed-join does not)
-				nocomment=$(grep -vE '^[[:space:]]*(#|$)' "${d}Dockerfile")
-				# join line continuations so structural checks see logical lines
-				joined=$(sed -e ':a' -e '/\\$/N' -e 's/\\\n[[:space:]]*/ /' -e 'ta' <<<"$nocomment")
+			# comments and blank lines carry no structure; dropping them
+			# before joining also defeats blank-line-in-continuation tricks
+			# (Docker skips blank lines inside continuations, sed-join does not)
+			nocomment=$(grep -vE '^[[:space:]]*(#|$)' "${d}Dockerfile")
+			# join line continuations so structural checks see logical lines
+			joined=$(sed -e ':a' -e '/\\$/N' -e 's/\\\n[[:space:]]*/ /' -e 'ta' <<<"$nocomment")
+			# caddy-family detection must not be evadable by layout: content
+			# sniffing alone misses `FROM caddy@sha256:...`, so parse FROM refs
+			# from the joined logical lines as well
+			is_caddy=0
+			[[ "$name" == "caddy-cloudflare" ]] && is_caddy=1
+			grep -qiE 'CADDY_VERSION|xcaddy' "${d}Dockerfile" && is_caddy=1
+			while IFS= read -r ref; do
+				[[ -n "$ref" ]] || continue
+				[[ "${ref,,}" =~ (^|/)caddy([:@]|$) ]] && is_caddy=1
+			done < <(awk 'tolower($1) == "from" {
+				for (i = 2; i <= NF; i++) { if ($i !~ /^--/) { print $i; break } }
+			}' <<<"$joined")
+			if ((is_caddy)); then
 				if ! grep -qiE '^[[:space:]]*FROM.*[$][{]CADDY_VERSION[}]' <<<"$joined"; then
 					echo "FAIL  images/$name: CADDY_VERSION not consumed by a FROM line — the pin is decoration"
 					dir_fail=1

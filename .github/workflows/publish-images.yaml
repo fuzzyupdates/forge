@@ -52,13 +52,13 @@ jobs:
           - image_name: caddy-cloudflare
             version_arg: CADDY_VERSION
             harness_repository: ""
-            harness_ref: ""
+            harness_ref_file: ""
             harness_path: ""
             verify_script: images/caddy-cloudflare/verify.sh
           - image_name: camoucat-harness
             version_arg: ""
             harness_repository: fuzzyupdates/hermes-tooling
-            harness_ref: camoucat-harness
+            harness_ref_file: images/camoucat-harness/HARNESS_REF
             harness_path: images/camoucat-harness/harness-src
             verify_script: images/camoucat-harness/verify.sh
 
@@ -68,12 +68,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read harness source ref
+        if: matrix.harness_repository != ''
+        id: harness_ref
+        run: echo "ref=$(tr -d '[:space:]' < "${{ matrix.harness_ref_file }}")" >> "$GITHUB_OUTPUT"
+
       - name: Checkout harness source
         if: matrix.harness_repository != ''
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: ${{ matrix.harness_repository }}
-          ref: ${{ matrix.harness_ref }}
+          ref: ${{ steps.harness_ref.outputs.ref }}
           path: ${{ matrix.harness_path }}
           token: ${{ secrets.HERMES_TOOLING_READ }}
           persist-credentials: false

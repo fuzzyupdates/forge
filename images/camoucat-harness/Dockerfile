@@ -22,6 +22,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
         fonts-freefont-ttf \
         fonts-liberation \
         fonts-noto-color-emoji \
+        fontconfig \
         xvfb \
     && playwright install-deps firefox \
     && rm -rf /var/lib/apt/lists/* \
@@ -29,14 +30,18 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
 
 RUN groupadd --gid 1000 harness \
     && useradd --uid 1000 --gid 1000 --create-home harness \
-    && mkdir -p /opt/camoucat /home/harness/.camoucat \
-    && chown harness:harness /home/harness/.camoucat
+    && mkdir -p /opt/camoucat
 
 # Bake the paired browser, GeoIP database, pinned fpgen model and per-OS
 # fontconfig files into the image so read-only rootfs launches need no writes
-# under XDG_CACHE_HOME.
+# under XDG_CACHE_HOME. The get_env_vars call is byte-identical in shape to
+# the launcher's runtime call (same path= argument) so the runtime finds the
+# baked files instead of trying to regenerate onto a read-only path; fc-cache
+# pre-populates each generated config's cache dir for the same reason.
+# word splitting is the contract here: one FONTCONFIG_FILE path per word
+# hadolint ignore=SC2046
 RUN python -m camoucat fetch \
-    && python -c "from camoucore.camoucat.utils import get_env_vars; [get_env_vars({}, o) for o in ('lin', 'mac', 'win')]" \
+    && fc-cache -f $(python -c "from pathlib import Path; from camoucore.camoucat.pkgman import PKGMAN; from camoucore.camoucat.utils import get_env_vars; exe = Path(PKGMAN.launch_path(PKGMAN.browser_path(download_if_missing=False))); print(*[get_env_vars({}, k, path=exe)['FONTCONFIG_FILE'] for k in ('lin', 'mac', 'win')])") \
     && chown -R harness:harness /opt/camoucat
 
 WORKDIR /srv/harness
